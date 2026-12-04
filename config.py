@@ -29,7 +29,7 @@ SOURCES = [
 T1_KEYWORDS = [
     "کوهنوردی", "کوهنورد", "سنگ‌نوردی", "سنگنوردی", "سنگ نوردی",
     "صخره‌نوردی", "دیواره‌نوردی", "دیواره نوردی",
-    "یخ‌نوردی", "یخ نوردی", "هیking",
+    "یخ‌نوردی", "یخ نوردی", "هیکینگ",
     "mountaineering", "rock climbing", "ice climbing", "alpinism",
     "climbing expedition", "mountain rescue",
 ]
