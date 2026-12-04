@@ -6,7 +6,7 @@ import ssl
 from datetime import datetime, timezone
 from dataclasses import dataclass, asdict
 
-from config import SOURCES, is_climbing_related
+from config import SOURCES, clean_text, is_climbing_related
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 CTX = ssl.create_default_context()
@@ -34,9 +34,9 @@ def fetch_feed(url: str, source_name: str) -> list[NewsItem]:
         root = ET.fromstring(data)
 
         for item_el in root.iter("item"):
-            title = (item_el.findtext("title") or "").strip()
+            title = clean_text(item_el.findtext("title") or "")
             link = (item_el.findtext("link") or "").strip()
-            desc = (item_el.findtext("description") or "").strip()
+            desc = clean_text(item_el.findtext("description") or "")
             pub = (item_el.findtext("pubDate") or "").strip()
 
             # Try to get image from <enclosure>

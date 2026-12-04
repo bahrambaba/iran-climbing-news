@@ -2,7 +2,7 @@
 
 import os
 import re
-import unicodedata
+import html
 
 # ── Telegram (set via GitHub Secrets) ──────────────────────────
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -10,7 +10,7 @@ CHAT_ID = os.environ.get("CHAT_ID", "")
 
 # ── Seen URLs file (for dedup) ─────────────────────────────────
 SEEN_FILE = "seen_urls.json"
-MAX_SEEN_AGE_HOURS = 36
+MAX_SEEN_AGE_HOURS = 24
 
 # ── Iranian news sources ───────────────────────────────────────
 SOURCES = [
@@ -24,83 +24,86 @@ SOURCES = [
     {"name": "همشهری ورزشی", "url": "https://www.hamshahrionline.ir/rss/tp/10"},
 ]
 
+
+def normalize(text: str) -> str:
+    """Unify ZWNJ, Arabic ي/ك and whitespace so one keyword covers all spellings."""
+    text = text.replace("\u200c", "").replace("ي", "ی").replace("ك", "ک")
+    return re.sub(r"\s+", " ", text).lower().strip()
+
+
 # ── Climbing keywords ───────────────────────────────────────────
-# Tier 1: standalone terms — always match (very specific to climbing)
+# Tier 1: word stems — climbing on their own ("کوهنورد" matches کوهنوردی/کوهنوردان)
 T1_KEYWORDS = [
-    "کوهنوردی", "کوهنورد", "سنگ‌نوردی", "سنگنوردی", "سنگ نوردی",
-    "صخره‌نوردی", "دیواره‌نوردی", "دیواره نوردی",
-    "یخ‌نوردی", "یخ نوردی", "هیکینگ",
-    "mountaineering", "rock climbing", "ice climbing", "alpinism",
-    "climbing expedition", "mountain rescue",
+    "کوهنورد", "قلهنورد", "سنگنورد", "صخرهنورد", "دیوارهنورد", "یخنورد",
+    "بولدرینگ", "هیکینگ",
+    "mountaineering", "rock climbing", "ice climbing", "alpinism", "bouldering",
 ]
 
-# Tier 2: multi-word phrases — always match
+# Tier 2: phrases that are climbing-specific only as a whole
 T2_KEYWORDS = [
-    "صعود به قله", "صعود زمستانه", "صعود از مسیر", "فتح قله",
-    "قله‌نوردی", "قله نوردی",
-    "حوادث کوه", "حوادث کوهستان", "سقوط از کوه",
-    "گم شدن در کوه", "گم شدن در ارتفاعات",
-    "امداد کوهستان", "نجات کوهستان", "امداد کوهنورد",
-    "تیم امداد کوه", "عملیات امداد کوهستان",
-    "طناب کوهنوردی", "گلایدر کوهنوردی",
+    "صعود به قله", "فتح قله", "صعود زمستانه",
+    "حوادث کوهستان", "امداد کوهستان", "نجات کوهستان", "امدادگر کوهستان",
     "پناهگاه کوهستان",
+    "گم شدن در ارتفاعات", "سقوط از ارتفاعات", "سقوط از کوه",
+    "mountain rescue",
 ]
 
-# Tier 3: mountain names — only match when combined with climbing context words
-T3_MOUNTAIN_NAMES = [
-    "البرز", "زاگرس", "دماوند", "سبلان", "هیمالیا",
-]
+# Tier 3: mountain name → only when a mountain/accident word is present too
+T3_MOUNTAIN_NAMES = ["البرز", "زاگرس", "دماوند", "سبلان", "هیمالیا", "علمکوه", "توچال"]
 T3_CONTEXT_WORDS = [
-    "کوه", "قله", "صعود", "دیواره", "سنگ", "یخ", "ارتفاع",
-    "جلوه", "پناهگاه", "گردنه", "طناب", "کلاه", "باد", "برف",
-    "سرما", "خطر", "سقوط", "گم", "امداد", "نجات", "نجات کوهستان",
-    "ورزش", "اسپورت",
+    "قله", "صعود", "پناهگاه", "امداد", "نجات", "دیواره", "کوه", "کوهستان",
+    "سقوط", "گم شد",
 ]
+
+_T1 = [normalize(k).replace(" ", "") for k in T1_KEYWORDS]
+_T2 = [normalize(k).replace(" ", "") for k in T2_KEYWORDS]
+_T3_MOUNTAINS = [normalize(k) for k in T3_MOUNTAIN_NAMES]
+_T3_CONTEXT = [normalize(k) for k in T3_CONTEXT_WORDS]
+
+
+def _contains(text: str, words: list) -> bool:
+    """Substring match — right for stems and multi-word phrases."""
+    return any(w in text for w in words)
+
+
+def _word(text: str, words: list) -> bool:
+    """Whole-word match — keeps فیروزکوه/فتاح‌دماوندی from matching کوه/دماوند."""
+    return any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text) for w in words)
+
+
+def clean_text(raw: str) -> str:
+    """Strip RSS HTML/entities so keywords and Telegram don't choke on tags."""
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw or ""))).strip()
 
 
 def is_climbing_related(title: str, summary: str) -> bool:
-    """Check if news item is climbing-related.
+    """Tier 1: climbing stem. Tier 2: climbing phrase. Tier 3: mountain + context."""
+    text = normalize(title + " " + summary)
+    squashed = text.replace(" ", "")  # so "سنگ نوردی" and "سنگ‌نوردی" both hit one keyword
 
-    Tier 1: standalone climbing terms → match
-    Tier 2: multi-word climbing phrases → match
-    Tier 3: mountain names → match only if a climbing context word also present
-    """
-    text = (title + " " + summary).lower()
-
-    # T1: standalone
-    if any(kw.lower() in text for kw in T1_KEYWORDS):
+    if _contains(squashed, _T1) or _contains(squashed, _T2):
         return True
 
-    # T2: multi-word phrases
-    if any(kw.lower() in text for kw in T2_KEYWORDS):
-        return True
-
-    # T3: mountain name + context word
-    has_mountain = any(kw.lower() in text for kw in T3_MOUNTAIN_NAMES)
-    has_context = any(kw.lower() in text for kw in T3_CONTEXT_WORDS)
-    if has_mountain and has_context:
-        return True
-
-    return False
+    return _word(text, _T3_MOUNTAINS) and _word(text, _T3_CONTEXT)
 
 
 def format_message(title: str, summary: str, source: str, url: str, pub_date: str = "") -> str:
     """Format a Telegram message with Persian styling."""
-    msg = f"🏔️ <b>{title}</b>\n\n"
+    msg = f"🏔️ <b>{clean_text(title)}</b>\n\n"
     if summary:
-        msg += f"{summary}\n\n"
+        msg += f"{clean_text(summary)}\n\n"
     msg += f"📰 {source}\n"
     msg += f"🔗 <a href=\"{url}\">لینک خبر</a>\n\n"
     msg += "━━━━━━━━━━━━━━━\n"
-    msg += "🏔️ کوهنامه | koohnameh.ir"
+    msg += "🏔️ کوه‌نامه | koohnameh.ir"
     return msg
 
 
 def format_no_news_message() -> str:
     """Message when no climbing news found."""
     return (
-        "🏔️ <b>کوهنامه</b>\n\n"
+        "🏔️ <b>کوه‌نامه</b>\n\n"
         "خبر جدیدی درباره کوهنوردی و حوادث کوهستان در سایت های خبری ایرانی یافت نشد.\n\n"
         "━━━━━━━━━━━━━━━\n"
-        "🏔️ کوهنامه | koohnameh.ir"
+        "🏔️ کوه‌نامه | koohnameh.ir"
     )
