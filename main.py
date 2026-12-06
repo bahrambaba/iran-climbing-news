@@ -42,7 +42,8 @@ def main():
 
     # Dedup
     seen = load_seen()
-    seen = prune_seen(seen, MAX_SEEN_AGE_HOURS)
+    if MAX_SEEN_AGE_HOURS is not None:
+        seen = prune_seen(seen, MAX_SEEN_AGE_HOURS)
     new_items = [item for item in news if item.url not in seen]
 
     if not new_items:

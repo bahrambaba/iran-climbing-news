@@ -1,9 +1,11 @@
 """Telegram Bot API sender."""
 
+import os
 import requests
 import time
 
 from config import BOT_TOKEN, CHAT_ID
+from formatter import format_item, FormattedItem
 
 
 def send_message(text: str) -> bool:
@@ -54,20 +56,16 @@ def send_photo(photo_url: str, caption: str) -> bool:
 def send_news_batch(news_items: list) -> int:
     """Send a list of news items. Returns count of sent items."""
     sent = 0
-    for item in news_items:
-        from config import format_message
-        text = format_message(
-            title=item.title,
-            summary=item.summary,
-            source=item.source,
-            url=item.url,
-            pub_date=item.pub_date,
-        )
+    mode = os.environ.get("FORMATTER_MODE", "template")
+    gemini_key = os.environ.get("GEMINI_API_KEY", "")
 
-        if item.image_url:
-            ok = send_photo(item.image_url, text)
+    for item in news_items:
+        formatted: FormattedItem = format_item(item, mode=mode, gemini_api_key=gemini_key)
+
+        if formatted.image_url:
+            ok = send_photo(formatted.image_url, formatted.caption)
         else:
-            ok = send_message(text)
+            ok = send_message(formatted.fallback_text)
 
         if ok:
             sent += 1

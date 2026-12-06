@@ -10,7 +10,8 @@ CHAT_ID = os.environ.get("CHAT_ID", "")
 
 # ── Seen URLs file (for dedup) ─────────────────────────────────
 SEEN_FILE = "seen_urls.json"
-MAX_SEEN_AGE_HOURS = 24
+# None = never expire (permanent dedup)
+MAX_SEEN_AGE_HOURS = None
 
 # ── Iranian news sources ───────────────────────────────────────
 SOURCES = [
