@@ -56,11 +56,13 @@ def send_photo(photo_url: str, caption: str) -> bool:
 def send_news_batch(news_items: list) -> int:
     """Send a list of news items. Returns count of sent items."""
     sent = 0
-    mode = os.environ.get("FORMATTER_MODE", "template")
     gemini_key = os.environ.get("GEMINI_API_KEY", "")
 
+    if not gemini_key:
+        raise RuntimeError("GEMINI_API_KEY environment variable is required")
+
     for item in news_items:
-        formatted: FormattedItem = format_item(item, mode=mode, gemini_api_key=gemini_key)
+        formatted: FormattedItem = format_item(item, gemini_key)
 
         if formatted.image_url:
             ok = send_photo(formatted.image_url, formatted.caption)

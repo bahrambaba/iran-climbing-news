@@ -1,23 +1,14 @@
-"""Formatter: build Telegram photo captions from news items.
+"""Formatter: build Telegram photo captions from news items using Gemini LLM.
 
-Two modes:
-- Template (default): fast, no API key needed
-- Gemini LLM: rewrites title/summary, extracts main image from article page
+Rewrites title/summary, extracts main image from article page.
 """
 
-import os
 import re
-import html
 import requests
 from typing import Optional
 from dataclasses import dataclass
 
-# Try to import Gemini
-try:
-    import google.generativeai as genai
-    GEMINI_AVAILABLE = True
-except ImportError:
-    GEMINI_AVAILABLE = False
+import google.generativeai as genai
 
 from config import clean_text
 
@@ -43,7 +34,6 @@ def _truncate(text: str, limit: int = 1024) -> str:
     """Truncate to Telegram caption limit."""
     if len(text) <= limit:
         return text
-    # Cut at last newline before limit
     cut = text.rfind("\n", 0, limit - 3)
     if cut == -1:
         cut = limit - 3
@@ -52,7 +42,6 @@ def _truncate(text: str, limit: int = 1024) -> str:
 
 def _extract_image_from_html(html_content: str, base_url: str) -> Optional[str]:
     """Try to find the main article image from HTML."""
-    # Common patterns for main article image
     patterns = [
         r'<meta property="og:image" content="([^"]+)"',
         r'<meta name="twitter:image" content="([^"]+)"',
@@ -74,55 +63,18 @@ def _extract_image_from_html(html_content: str, base_url: str) -> Optional[str]:
     return None
 
 
-def _fetch_article_image(url: str, timeout: int = 10) -> Optional[str]:
-    """Fetch article page and extract main image."""
+def _fetch_article_content(url: str, timeout: int = 10) -> tuple[str, str]:
+    """Fetch article page, return (text_content, main_image_url)."""
+    text = ""
+    image = ""
     try:
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         resp = requests.get(url, headers=headers, timeout=timeout)
         if resp.status_code == 200:
-            return _extract_image_from_html(resp.text, url)
-    except Exception:
-        pass
-    return None
+            # Extract main image
+            image = _extract_image_from_html(resp.text, url) or ""
 
-
-def format_template(item) -> FormattedItem:
-    """Template-based formatting (fast, no API)."""
-    title = clean_text(item.title)
-    summary = clean_text(item.summary)
-    source = item.source
-    url = item.url
-
-    # Use RSS enclosure image if available, else try fetching article
-    image_url = item.image_url or ""
-
-    caption = f"<b>{title}</b>\n\n{summary}\n\n"
-    caption += f'<a href="{url}">منبع</a>\n\n'
-    caption += FOOTER
-
-    return FormattedItem(
-        image_url=image_url,
-        caption=_truncate(caption),
-        fallback_text=caption,
-    )
-
-
-def format_gemini(item, api_key: str) -> FormattedItem:
-    """Gemini LLM formatting: rewrite title/summary, fetch article image."""
-    if not GEMINI_AVAILABLE:
-        raise RuntimeError("google-generativeai not installed. Run: pip install google-generativeai")
-
-    genai.configure(api_key=api_key)
-    model = genai.GenerativeModel("gemini-1.5-flash")
-
-    # Fetch article content for better context + image
-    article_text = ""
-    article_image = ""
-    try:
-        headers = {"User-Agent": "Mozilla/5.0"}
-        resp = requests.get(item.url, headers=headers, timeout=10)
-        if resp.status_code == 200:
-            # Extract text content (simple)
+            # Extract text content
             from html.parser import HTMLParser
             class TextExtractor(HTMLParser):
                 def __init__(self):
@@ -140,12 +92,19 @@ def format_gemini(item, api_key: str) -> FormattedItem:
                         self.text.append(data.strip())
             parser = TextExtractor()
             parser.feed(resp.text)
-            article_text = " ".join(parser.text)[:3000]
-
-            # Extract image
-            article_image = _extract_image_from_html(resp.text, item.url) or ""
+            text = " ".join(parser.text)[:3000]
     except Exception:
         pass
+    return text, image
+
+
+def format_item(item, api_key: str) -> FormattedItem:
+    """Format a news item using Gemini LLM."""
+    genai.configure(api_key=api_key)
+    model = genai.GenerativeModel("gemini-1.5-flash")
+
+    # Fetch article content for better context + image
+    article_text, article_image = _fetch_article_content(item.url)
 
     prompt = f"""خبر کوهنوردی زیر را برای کانال تلگرام بازنویسی کن.
 خروجی فقط متن نهایی کپشن باشد (بدون توضیح اضافی).
@@ -164,12 +123,8 @@ def format_gemini(item, api_key: str) -> FormattedItem:
 منبع: {item.source}
 متن کامل مقاله (اگر موجود): {article_text[:1500] if article_text else 'موجود نیست'}"""
 
-    try:
-        response = model.generate_content(prompt)
-        rewritten = response.text.strip()
-    except Exception as e:
-        print(f"[WARN] Gemini failed: {e}, falling back to template")
-        return format_template(item)
+    response = model.generate_content(prompt)
+    rewritten = response.text.strip()
 
     # Build final caption
     caption = f"{rewritten}\n\n<a href=\"{item.url}\">منبع</a>\n\n{FOOTER}"
@@ -183,10 +138,3 @@ def format_gemini(item, api_key: str) -> FormattedItem:
         caption=caption,
         fallback_text=caption,
     )
-
-
-def format_item(item, mode: str = "template", gemini_api_key: str = "") -> FormattedItem:
-    """Main entry point: format a news item."""
-    if mode == "gemini" and gemini_api_key:
-        return format_gemini(item, gemini_api_key)
-    return format_template(item)
