@@ -101,7 +101,7 @@ def _fetch_article_content(url: str, timeout: int = 10) -> tuple[str, str]:
 def format_item(item, api_key: str) -> FormattedItem:
     """Format a news item using Gemini LLM."""
     genai.configure(api_key=api_key)
-    model = genai.GenerativeModel("gemini-1.5-flash")
+    model = genai.GenerativeModel("gemini-flash-latest")
 
     # Fetch article content for better context + image
     article_text, article_image = _fetch_article_content(item.url)
