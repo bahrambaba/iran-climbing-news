@@ -1,0 +1,22 @@
+name: gemini-smoke
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python - <<'EOF'
+          from formatter import format_item
+          from scraper import NewsItem
+          it = NewsItem(title="تست کوهنوردی", url="https://example.com", summary="صعود تیم کوهنوردی به قله دماوند", source="تست")
+          f = format_item(it, __import__("os").environ["GEMINI_API_KEY"])
+          print("OK caption:", f.caption[:300])
+          print("IMG:", f.image_url)
+          EOF
